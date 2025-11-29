@@ -1,0 +1,140 @@
+version: '3.8'
+
+services:
+  # =============================================
+  # BASE DE DONNÉES - MongoDB
+  # =============================================
+  mongodb:
+    image: mongo:6.0
+    container_name: exploration-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: password123
+      MONGO_INITDB_DATABASE: exploration_3d
+    volumes:
+      - mongodb_data:/data/db
+      - ./docker/mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro
+    networks:
+      - exploration-network
+
+  # =============================================
+  # APPLICATION PRINCIPALE - Dash Dashboard
+  # =============================================
+  app:
+    build:
+      context: .
+      target: app
+    container_name: exploration-app
+    restart: unless-stopped
+    ports:
+      - "8050:8050"  # Dash Dashboard
+      - "8000:8000"  # API
+    environment:
+      - MONGODB_URI=mongodb://admin:password123@mongodb:27017/exploration_3d?authSource=admin
+      - REDIS_URL=redis://redis:6379/0
+      - PYTHONPATH=/app/src
+    volumes:
+      - ./src:/app/src:ro
+      - ./data:/app/data
+    depends_on:
+      - mongodb
+      - redis
+    networks:
+      - exploration-network
+    command: python main.py --mode demo
+
+  # =============================================
+  # JUPYTER NOTEBOOK - Exploration de données
+  # =============================================
+  jupyter:
+    build:
+      context: .
+      target: jupyter
+    container_name: exploration-jupyter
+    restart: unless-stopped
+    ports:
+      - "8888:8888"
+    environment:
+      - MONGODB_URI=mongodb://admin:password123@mongodb:27017/exploration_3d?authSource=admin
+      - JUPYTER_TOKEN=exploration3d
+    volumes:
+      - ./notebooks:/app/notebooks
+      - ./src:/app/src:ro
+      - ./data:/app/data
+    depends_on:
+      - mongodb
+    networks:
+      - exploration-network
+
+  # =============================================
+  # STREAMLIT - Interface utilisateur moderne
+  # =============================================
+  streamlit:
+    build:
+      context: .
+      target: streamlit
+    container_name: exploration-streamlit
+    restart: unless-stopped
+    ports:
+      - "8501:8501"
+    environment:
+      - MONGODB_URI=mongodb://admin:password123@mongodb:27017/exploration_3d?authSource=admin
+      - STREAMLIT_SERVER_PORT=8501
+      - STREAMLIT_SERVER_ADDRESS=0.0.0.0
+    volumes:
+      - ./streamlit:/app/streamlit
+      - ./src:/app/src:ro
+      - ./data:/app/data
+    depends_on:
+      - mongodb
+      - app
+    networks:
+      - exploration-network
+
+  # =============================================
+  # REDIS - Cache et coordination
+  # =============================================
+  redis:
+    image: redis:7.2-alpine
+    container_name: exploration-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    networks:
+      - exploration-network
+
+  # =============================================
+  # MONGO EXPRESS - Interface admin MongoDB
+  # =============================================
+  mongo-express:
+    image: mongo-express:latest
+    container_name: exploration-mongo-express
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_ADMINUSERNAME: admin
+      ME_CONFIG_MONGODB_ADMINPASSWORD: password123
+      ME_CONFIG_MONGODB_URL: mongodb://mongodb:27017/
+      ME_CONFIG_BASICAUTH_USERNAME: admin
+      ME_CONFIG_BASICAUTH_PASSWORD: admin123
+    depends_on:
+      - mongodb
+    networks:
+      - exploration-network
+
+volumes:
+  mongodb_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  exploration-network:
+    driver: bridge
